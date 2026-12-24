@@ -1,0 +1,448 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
+
+      - name: Tao project sach
+        run: |
+          find . -mindepth 1 -maxdepth 1 ! -name '.github' ! -name '.git' -exec rm -rf {} +
+          mkdir -p app/src/main/java/com/khandz/fixlag
+          cat > settings.gradle <<'EOF_KHANDZ'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "khandz-fix-lag"
+          include ':app'
+          EOF_KHANDZ
+          cat > build.gradle <<'EOF_KHANDZ'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF_KHANDZ
+          cat > gradle.properties <<'EOF_KHANDZ'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=false
+          android.nonTransitiveRClass=true
+          EOF_KHANDZ
+          cat > app/build.gradle <<'EOF_KHANDZ'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.khandz.fixlag'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.khandz.fixlag"
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 2
+                  versionName "2.0-lite"
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+                  debug {
+                      minifyEnabled false
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF_KHANDZ
+          cat > app/src/main/AndroidManifest.xml <<'EOF_KHANDZ'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+              <application
+                  android:allowBackup="true"
+                  android:icon="@android:drawable/ic_menu_manage"
+                  android:label="khandz fix lag"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".OverlayService"
+                      android:exported="false" />
+              </application>
+          </manifest>
+          EOF_KHANDZ
+          cat > app/src/main/java/com/khandz/fixlag/MainActivity.java <<'EOF_KHANDZ'
+          package com.khandz.fixlag;
+
+          import android.app.Activity;
+          import android.app.ActivityManager;
+          import android.content.ContentResolver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.IntentFilter;
+          import android.content.pm.ApplicationInfo;
+          import android.content.pm.PackageManager;
+          import android.graphics.Color;
+          import android.net.Uri;
+          import android.os.BatteryManager;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.provider.Settings;
+          import android.view.View;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import java.util.List;
+
+          public class MainActivity extends Activity {
+              private TextView status;
+              private final Handler handler = new Handler(Looper.getMainLooper());
+
+              private final Runnable updater = new Runnable() {
+                  @Override public void run() {
+                      updateStatus();
+                      handler.postDelayed(this, 2000);
+                  }
+              };
+
+              @Override protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  ScrollView scroll = new ScrollView(this);
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  int pad = dp(18);
+                  root.setPadding(pad, pad, pad, pad);
+                  root.setBackgroundColor(Color.rgb(10, 12, 18));
+                  scroll.addView(root);
+
+                  TextView title = new TextView(this);
+                  title.setText("khandz fix lag");
+                  title.setTextSize(30);
+                  title.setTextColor(Color.rgb(0, 255, 170));
+                  root.addView(title);
+
+                  TextView sub = new TextView(this);
+                  sub.setText("Oppo A16k  •  Ultra Lite  •  FPS + nhiệt độ thật");
+                  sub.setTextColor(Color.LTGRAY);
+                  sub.setTextSize(15);
+                  root.addView(sub);
+
+                  status = new TextView(this);
+                  status.setTextColor(Color.WHITE);
+                  status.setTextSize(16);
+                  status.setPadding(dp(14), dp(14), dp(14), dp(14));
+                  status.setBackgroundColor(Color.rgb(24, 28, 40));
+                  LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
+                  sp.setMargins(0, dp(16), 0, dp(16));
+                  root.addView(status, sp);
+
+                  addButton(root, "🚀 BẬT GAME MODE ULTRA", v -> {
+                      int killed = killBackgroundApps();
+                      setBrightness(190);
+                      ContentResolver.setMasterSyncAutomatically(false);
+                      toast("Đã dọn " + killed + " app nền, tắt đồng bộ");
+                      updateStatus();
+                  });
+
+                  addButton(root, "🧹 DỌN RAM / ĐÓNG APP NỀN", v -> {
+                      int killed = killBackgroundApps();
+                      toast("Đã đóng nền: " + killed + " app");
+                      updateStatus();
+                  });
+
+                  addButton(root, "📊 BẬT FPS + NHIỆT ĐỘ NỔI", v -> {
+                      if (!Settings.canDrawOverlays(this)) {
+                          toast("Cấp quyền hiển thị trên app khác trước nha");
+                          startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                  Uri.parse("package:" + getPackageName())));
+                      } else {
+                          startService(new Intent(this, OverlayService.class));
+                          toast("Đã bật FPS nổi");
+                      }
+                  });
+
+                  addButton(root, "❌ TẮT FPS NỔI", v -> {
+                      stopService(new Intent(this, OverlayService.class));
+                      toast("Đã tắt FPS nổi");
+                  });
+
+                  addButton(root, "🎮 MỞ MINECRAFT + GAME MODE", v -> {
+                      killBackgroundApps();
+                      ContentResolver.setMasterSyncAutomatically(false);
+                      if (Settings.canDrawOverlays(this)) {
+                          startService(new Intent(this, OverlayService.class));
+                      }
+                      Intent launch = getPackageManager().getLaunchIntentForPackage("com.mojang.minecraftpe");
+                      if (launch != null) startActivity(launch);
+                      else toast("Không thấy Minecraft Bedrock trên máy");
+                  });
+
+                  addButton(root, "🔋 ULTRA TIẾT KIỆM PIN", v -> {
+                      killBackgroundApps();
+                      setBrightness(35);
+                      ContentResolver.setMasterSyncAutomatically(false);
+                      toast("Đã giảm sáng, tắt đồng bộ, dọn app nền");
+                  });
+
+                  addButton(root, "⚡ SẠC NHANH: GIẢM TẢI MÁY", v -> {
+                      killBackgroundApps();
+                      setBrightness(20);
+                      ContentResolver.setMasterSyncAutomatically(false);
+                      stopService(new Intent(this, OverlayService.class));
+                      toast("Đã giảm tải để sạc đỡ nóng. Oppo A16k sạc tối đa theo phần cứng nha");
+                  });
+
+                  addButton(root, "⚙️ CẤP QUYỀN FPS NỔI", v ->
+                          startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                  Uri.parse("package:" + getPackageName()))));
+
+                  addButton(root, "☀️ CẤP QUYỀN CHỈNH ĐỘ SÁNG", v ->
+                          startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                  Uri.parse("package:" + getPackageName()))));
+
+                  TextView note = new TextView(this);
+                  note.setText("\nLưu ý thật lòng: ép xung CPU/GPU và force-stop cứng mọi app cần Shizuku hoặc root, Android thường không cho app tự làm. Bản này làm phần làm được thật trước để build ra APK đã, xong mình gắn Shizuku vào bản sau.");
+                  note.setTextColor(Color.GRAY);
+                  note.setTextSize(14);
+                  root.addView(note);
+
+                  setContentView(scroll);
+                  updateStatus();
+              }
+
+              @Override protected void onResume() {
+                  super.onResume();
+                  handler.post(updater);
+              }
+
+              @Override protected void onPause() {
+                  super.onPause();
+                  handler.removeCallbacks(updater);
+              }
+
+              private void addButton(LinearLayout root, String text, View.OnClickListener listener) {
+                  Button b = new Button(this);
+                  b.setText(text);
+                  b.setTextSize(16);
+                  b.setAllCaps(false);
+                  b.setTextColor(Color.WHITE);
+                  b.setBackgroundColor(Color.rgb(32, 38, 58));
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(58));
+                  p.setMargins(0, dp(6), 0, dp(6));
+                  b.setOnClickListener(listener);
+                  root.addView(b, p);
+              }
+
+              private int killBackgroundApps() {
+                  ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                  PackageManager pm = getPackageManager();
+                  List<ApplicationInfo> apps = pm.getInstalledApplications(0);
+                  int count = 0;
+                  for (ApplicationInfo app : apps) {
+                      if (app.packageName.equals(getPackageName())) continue;
+                      boolean isSystem = (app.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+                      if (isSystem) continue;
+                      am.killBackgroundProcesses(app.packageName);
+                      count++;
+                  }
+                  return count;
+              }
+
+              private void setBrightness(int value) {
+                  if (!Settings.System.canWrite(this)) {
+                      toast("Chưa cấp quyền chỉnh độ sáng");
+                      return;
+                  }
+                  Settings.System.putInt(getContentResolver(),
+                          Settings.System.SCREEN_BRIGHTNESS_MODE,
+                          Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+                  Settings.System.putInt(getContentResolver(),
+                          Settings.System.SCREEN_BRIGHTNESS, value);
+              }
+
+              private void updateStatus() {
+                  ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                  ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                  am.getMemoryInfo(mi);
+                  long freeMb = mi.availMem / (1024 * 1024);
+                  long totalMb = mi.totalMem / (1024 * 1024);
+
+                  Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                  float temp = 0;
+                  int level = 0;
+                  if (battery != null) {
+                      temp = battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f;
+                      int rawLevel = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                      int scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                      if (rawLevel >= 0) level = rawLevel * 100 / scale;
+                  }
+                  status.setText("RAM trống: " + freeMb + " MB / " + totalMb + " MB"
+                          + "\nPin: " + level + "%"
+                          + "\nNhiệt độ pin: " + temp + "°C");
+              }
+
+              private int dp(int value) {
+                  return (int) (value * getResources().getDisplayMetrics().density);
+              }
+
+              private void toast(String msg) {
+                  Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+              }
+          }
+          EOF_KHANDZ
+          cat > app/src/main/java/com/khandz/fixlag/OverlayService.java <<'EOF_KHANDZ'
+          package com.khandz.fixlag;
+
+          import android.app.Service;
+          import android.content.Intent;
+          import android.content.IntentFilter;
+          import android.graphics.Color;
+          import android.graphics.PixelFormat;
+          import android.os.BatteryManager;
+          import android.os.Handler;
+          import android.os.IBinder;
+          import android.os.Looper;
+          import android.view.Choreographer;
+          import android.view.Gravity;
+          import android.view.WindowManager;
+          import android.widget.TextView;
+
+          public class OverlayService extends Service {
+              private WindowManager wm;
+              private TextView view;
+              private int frames = 0;
+              private long lastTime = System.nanoTime();
+              private int fps = 0;
+              private final Handler handler = new Handler(Looper.getMainLooper());
+
+              private final Choreographer.FrameCallback frameCallback = new Choreographer.FrameCallback() {
+                  @Override public void doFrame(long frameTimeNanos) {
+                      frames++;
+                      long now = System.nanoTime();
+                      if (now - lastTime >= 1000000000L) {
+                          fps = frames;
+                          frames = 0;
+                          lastTime = now;
+                      }
+                      Choreographer.getInstance().postFrameCallback(this);
+                  }
+              };
+
+              private final Runnable updater = new Runnable() {
+                  @Override public void run() {
+                      if (view != null) {
+                          Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                          float temp = 0;
+                          if (battery != null) {
+                              temp = battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f;
+                          }
+                          view.setText("FPS: " + fps + "  •  " + temp + "°C");
+                      }
+                      handler.postDelayed(this, 500);
+                  }
+              };
+
+              @Override public void onCreate() {
+                  super.onCreate();
+                  wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+                  view = new TextView(this);
+                  view.setText("FPS: --");
+                  view.setTextColor(Color.rgb(0, 255, 170));
+                  view.setTextSize(15);
+                  view.setPadding(24, 12, 24, 12);
+                  view.setBackgroundColor(Color.argb(170, 0, 0, 0));
+
+                  WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                          WindowManager.LayoutParams.WRAP_CONTENT,
+                          WindowManager.LayoutParams.WRAP_CONTENT,
+                          WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                          PixelFormat.TRANSLUCENT);
+                  params.gravity = Gravity.TOP | Gravity.START;
+                  params.x = 20;
+                  params.y = 90;
+
+                  try {
+                      wm.addView(view, params);
+                  } catch (Exception e) {
+                      stopSelf();
+                      return;
+                  }
+                  Choreographer.getInstance().postFrameCallback(frameCallback);
+                  handler.post(updater);
+              }
+
+              @Override public void onDestroy() {
+                  handler.removeCallbacks(updater);
+                  Choreographer.getInstance().removeFrameCallback(frameCallback);
+                  if (wm != null && view != null) {
+                      try { wm.removeView(view); } catch (Exception ignored) {}
+                  }
+                  super.onDestroy();
+              }
+
+              @Override public IBinder onBind(Intent intent) {
+                  return null;
+              }
+          }
+          EOF_KHANDZ
+
+      - name: Build debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: khandz-fix-lag-apk
+          path: app/build/outputs/apk/debug/*.apk
